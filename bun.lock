@@ -13,9 +13,6 @@
         "typescript": "^7.0.2",
         "vite": "^8.4.0",
       },
-      "peerDependencies": {
-        "typescript": "^7",
-      },
     },
   },
   "packages": {

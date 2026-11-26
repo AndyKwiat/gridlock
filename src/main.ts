@@ -1,9 +1,9 @@
 import * as THREE from "three";
-import { Sim, SIZE, N, NI, P, L, STEPS_PER_TICK, DX, DY, rightOf, LEFT, YELLOW_TICKS } from "./sim";
+import { type Light, Sim, SIZE, N, NI, P, L, STEPS_PER_TICK, DX, DY, rightOf, LEFT, YELLOW_TICKS } from "./sim";
 import "./style.css";
 
 const sim = new Sim();
-sim.addCars(120);
+sim.addCars(450);
 
 // ---------- three.js scene ----------
 
@@ -112,6 +112,42 @@ for (let iy = 0; iy < NI; iy++)
       lightMeshes.push({ inter: i, ns: d === 1 || d === 3, mat });
     }
   }
+
+// banned-turn markers over intersections
+function labelTexture(text: string) {
+  const c = document.createElement("canvas");
+  c.width = 256;
+  c.height = 96;
+  const g = c.getContext("2d")!;
+  g.fillStyle = "rgba(127, 29, 29, 0.9)";
+  g.beginPath();
+  g.roundRect(4, 4, 248, 88, 22);
+  g.fill();
+  g.fillStyle = "#fff";
+  g.font = "bold 56px system-ui, sans-serif";
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.fillText(text, 128, 52);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false });
+}
+const banMats = { L: labelTexture("no L"), R: labelTexture("no R"), LR: labelTexture("no L/R") };
+const banMarkers: THREE.Mesh[] = [];
+for (let i = 0; i < NI * NI; i++) {
+  const m = new THREE.Mesh(unit, banMats.L);
+  m.scale.set(2, 0.75, 1);
+  m.position.set((i % NI) * P + 1, Math.floor(i / NI) * P + 1, 0.13);
+  m.visible = false;
+  scene.add(m);
+  banMarkers.push(m);
+}
+function syncMarkers() {
+  sim.lights.forEach((l, i) => {
+    banMarkers[i].visible = l.noLeft || l.noRight;
+    banMarkers[i].material = l.noLeft && l.noRight ? banMats.LR : l.noLeft ? banMats.L : banMats.R;
+  });
+}
 
 // cars: instanced bodies, windshields and turn-signal boxes
 const MAX_CARS = 4000;
@@ -262,10 +298,19 @@ const barNS = dual.querySelector(".bar.ns") as HTMLElement;
 const barEW = dual.querySelector(".bar.ew") as HTMLElement;
 const cursor = dual.querySelector(".cursor") as HTMLElement;
 const multiEl = $<HTMLInputElement>("#multi");
+const noLeftEl = $<HTMLInputElement>("#noLeft");
+const noRightEl = $<HTMLInputElement>("#noRight");
+// turn bans change only the flag, leaving each selected intersection's timing alone
+function setBan(key: "noLeft" | "noRight", on: boolean) {
+  for (const i of selected) sim.lights[i][key] = on;
+  syncPanel();
+}
+noLeftEl.addEventListener("change", () => setBan("noLeft", noLeftEl.checked));
+noRightEl.addEventListener("change", () => setBan("noRight", noRightEl.checked));
 
 const primary = () => sim.lights[selected.values().next().value ?? 0];
 
-function applyToSelected(fn: (l: { cycle: number; g: number; r: number }) => void) {
+function applyToSelected(fn: (l: Light) => void) {
   const p = { ...primary() };
   fn(p);
   for (const i of selected) Object.assign(sim.lights[i], p);
@@ -305,6 +350,9 @@ function syncPanel() {
   knobG.style.left = `${(l.g / l.cycle) * 100}%`;
   knobR.style.left = `${(l.r / l.cycle) * 100}%`;
   barNS.style.background = gradient(l.g, l.r, l.cycle);
+  noLeftEl.checked = l.noLeft;
+  noRightEl.checked = l.noRight;
+  syncMarkers();
   barEW.style.background = gradient(l.r, l.g, l.cycle);
 }
 

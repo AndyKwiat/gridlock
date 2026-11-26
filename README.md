@@ -3,7 +3,7 @@
 A small traffic-light timing game (Bun + Vite + three.js, 2D top-down).
 
 A 5×5 grid of city blocks; each block is a parking garage with an entrance in the middle of each side. Cars
-drive between random garages, park for 5 ticks, then leave for another. Roads have one lane each way
+drive (450 at start) between random garages, park for 5 ticks, then leave for another. Roads have one lane each way
 (right-hand traffic). Cars stop for cars ahead, obey the lights, yield on left turns, turn right on red after a
 stop, clear left turns on yellow, never block the box, and show turn signals. You control the lights.
 
@@ -12,6 +12,8 @@ stop, clear left turns on yellow, never block the box, and show turn signals. Yo
 - **Lights**: tap an intersection (shift-click / multi-select for several). *Cycle length* is 10–60 ticks; the
   two-knob slider sets where in the cycle the N–S lights turn green and red. E–W gets the rest of the cycle;
   the last tick of each green is yellow. The white line is the current point in the cycle.
+- **Turn bans**: per intersection, “No left turns” / “No right turns”. Cars plan routes around banned turns and
+  reroute at the stop line if a ban appears mid-trip (only if there's truly no other way do they take it).
 - Intersections tint orange where cars queue; garage roofs get lighter as they fill.
 
 ```

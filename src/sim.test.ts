@@ -46,3 +46,36 @@ test("add and remove cars", () => {
   expect(sim.cars.length).toBe(0);
   expect([...sim.resv].every((v) => v === -1)).toBe(true);
 });
+
+for (const ban of ["noLeft", "noRight"] as const) {
+  test(`${ban} everywhere: cars route around it and keep flowing`, () => {
+    const sim = new Sim();
+    for (const l of sim.lights) l[ban] = true;
+    sim.addCars(300);
+    let lastTrips = 0;
+    for (let t = 1; t <= 600; t++) {
+      for (let s = 0; s < STEPS_PER_TICK; s++) sim.tick();
+      if (t % 50 === 0) {
+        invariants(sim);
+        if (t >= 150) {
+          expect(sim.trips).toBeGreaterThan(lastTrips);
+          lastTrips = sim.trips;
+        }
+      }
+    }
+    console.log(ban, "trips", sim.trips, "banned turns taken", sim.bannedTaken);
+    expect(sim.bannedTaken).toBe(0);
+  });
+}
+
+test("banning a turn mid-run reroutes cars already planning it", () => {
+  const sim = new Sim();
+  sim.addCars(200);
+  for (let i = 0; i < 300; i++) sim.tick();
+  sim.bannedTaken = 0;
+  for (const l of sim.lights) l.noLeft = l.noRight = false;
+  const center = sim.lights[14];
+  center.noLeft = center.noRight = true;
+  for (let i = 0; i < 900; i++) sim.tick();
+  expect(sim.bannedTaken).toBe(0);
+});

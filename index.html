@@ -46,12 +46,16 @@
             <div class="knob red" title="N–S turns red"></div>
           </div>
           <div class="legend"><span>top: N–S lights</span><span>bottom: E–W lights</span></div>
+          <div class="btns turns">
+            <label class="toggle"><input type="checkbox" id="noLeft" /> No left turns</label>
+            <label class="toggle"><input type="checkbox" id="noRight" /> No right turns</label>
+          </div>
           <div class="btns">
             <button id="applyAll">Copy to all</button>
             <button id="selectAll">Select all</button>
             <label class="toggle"><input type="checkbox" id="multi" /> multi-select</label>
           </div>
-          <p class="hint">Tap an intersection to edit its lights (shift-click or “multi-select” to pick several). Intersections turn orange where cars are queuing.</p>
+          <p class="hint">Tap an intersection to edit its lights (shift-click or “multi-select” to pick several). Intersections turn orange where cars are queuing. Banned turns are marked on the map; cars route around them.</p>
         </section>
       </aside>
     </div>

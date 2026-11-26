@@ -65,6 +65,8 @@ export interface Light {
   cycle: number; // ticks
   g: number; // tick in cycle where N–S turns green (E–W turns red)
   r: number; // tick in cycle where N–S turns red (E–W turns green)
+  noLeft: boolean; // left turns banned at this intersection
+  noRight: boolean; // right turns banned at this intersection
 }
 
 export type CarState = "parked" | "queued" | "driving";
@@ -92,6 +94,7 @@ export interface Car {
   color: number;
   signal: number; // -1 none, LEFT, RIGHT
   parkAnim: boolean; // just drove into the garage; still drawn for this step
+  bannedOk?: Edge; // a banned turn this car has no way around
 }
 
 const CAR_COLORS = [0xe8eef7, 0xf2c14e, 0x4ea8de, 0xf7845e, 0x9b5de5, 0x6bd425, 0xef476f, 0x06d6a0, 0xffd6a5, 0xa0c4ff];
@@ -114,6 +117,7 @@ export class Sim {
   step = 0;
   nextId = 1;
   trips = 0;
+  bannedTaken = 0; // banned turns made because there was no other way
   tripTimes: number[] = []; // last 200 trip durations (ticks)
   tripDone: number[] = []; // step numbers of recent completions
 
@@ -150,7 +154,7 @@ export class Sim {
     for (let i = 0; i < this.nodeCount; i++) this.adj.push([]);
     this.buildRoadEdges();
     this.buildGarageEdges();
-    for (let i = 0; i < NI * NI; i++) this.lights.push({ cycle: 30, g: 0, r: 15 });
+    for (let i = 0; i < NI * NI; i++) this.lights.push({ cycle: 30, g: 0, r: 15, noLeft: false, noRight: false });
     for (let b = 0; b < N * N; b++) this.queues.push([]);
   }
 
@@ -281,7 +285,7 @@ export class Sim {
       if (u === dst) break;
       if (u >= SIZE * SIZE && u !== src) continue; // never drive through a garage
       for (const e of this.adj[u]) {
-        const nd = du + e.cost * (1 + Math.random() * 0.6) + (e === avoid ? 1000 : 0);
+        const nd = du + e.cost * (1 + Math.random() * 0.6) + (e === avoid ? 1000 : 0) + (this.banned(e) ? 500 : 0);
         if (nd < dist[e.to]) {
           dist[e.to] = nd;
           prev[e.to] = e;
@@ -497,6 +501,7 @@ export class Sim {
   }
 
   private startManeuver(car: Car, e: Edge): boolean {
+    if (this.banned(e)) this.bannedTaken++;
     for (const c of e.cells) if (c !== GARAGE) this.resv[c] = car.id;
     car.path = e.cells.slice();
     car.curTurn = e.turn;
@@ -521,12 +526,29 @@ export class Sim {
       }
       return false;
     }
+    if (this.banned(e) && car.bannedOk !== e) {
+      // the turn we planned is banned here: find another way (if there is none, we're allowed through)
+      const r = this.route(car.block, car.dest, car.cell, e);
+      if (r[0] !== e) {
+        car.route = r;
+        car.ri = 0;
+        return false;
+      }
+      car.bannedOk = e;
+    }
     if (!this.canStart(car, e)) {
       if (e.kind === K_GIN && e.turn === LEFT) return this.trySwapLeft(car, e);
       if (e.kind === K_INTER && car.waitSteps % REROUTE_STEPS === REROUTE_STEPS - 1) this.maybeReroute(car, e);
       return false;
     }
     return this.startManeuver(car, e);
+  }
+
+  /** Is this a turn the player has banned? */
+  banned(e: Edge): boolean {
+    if (e.kind !== K_INTER || e.turn === STRAIGHT) return false;
+    const l = this.lights[e.inter];
+    return e.turn === LEFT ? l.noLeft : l.noRight;
   }
 
   /** Stuck at a stop line because the road we want is jammed: try a different way. */
