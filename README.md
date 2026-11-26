@@ -2,6 +2,13 @@
 
 A small traffic-light timing game (Bun + Vite + three.js, 2D top-down).
 
+![Gridlock: 450 cars on a 5×5 city grid, with one intersection selected in the light-timing panel](docs/screenshot.png)
+
+**The game:** a city full of cars shuttles between parking garages, and the only thing you control is the
+traffic lights. Tune each intersection's cycle length and when its green and red phases start, and ban left or
+right turns where they clog things up. The goal is to keep traffic moving: more trips per minute, shorter trips
+and fewer cars stuck in queues, especially in the busy middle of town. Get it wrong and the city locks up.
+
 A 5×5 grid of city blocks; each block is a parking garage with an entrance in the middle of each side. Cars
 drive (450 at start) between random garages, park for 5 ticks, then leave for another. Roads have one lane each way
 (right-hand traffic). Cars stop for cars ahead, obey the lights, yield on left turns, turn right on red after a
