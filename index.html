@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Gridlock</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect width=%2216%22 height=%2216%22 fill=%22%233a3f47%22/%3E%3Crect x=%224%22 y=%223%22 width=%223%22 height=%2210%22 fill=%22%23ef4444%22/%3E%3Crect x=%229%22 y=%223%22 width=%223%22 height=%2210%22 fill=%22%2334d058%22/%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <div id="app">
+      <div id="stage"><canvas id="view"></canvas></div>
+      <aside id="panel">
+        <header>
+          <h1>Gridlock</h1>
+          <span id="clock">t=0</span>
+        </header>
+
+        <section>
+          <div class="row"><span>Cars</span><b id="carCount">0</b></div>
+          <div class="btns">
+            <button data-add="-10">−10</button>
+            <button data-add="-1">−1</button>
+            <button data-add="1">+1</button>
+            <button data-add="10">+10</button>
+            <button data-add="50">+50</button>
+          </div>
+        </section>
+
+        <section>
+          <div class="row"><label for="speed">Speed</label><b id="speedLabel">1×</b></div>
+          <input type="range" id="speed" min="0" max="10" step="0.5" value="1" />
+        </section>
+
+        <section id="stats"></section>
+
+        <section id="lightPanel">
+          <div class="row"><span id="selLabel">All intersections</span></div>
+          <div class="row"><label for="cycle">Cycle length</label><b id="cycleLabel">30 ticks</b></div>
+          <input type="range" id="cycle" min="10" max="60" step="1" value="30" />
+          <div class="row"><span>Green / red points</span><b id="timingLabel"></b></div>
+          <div id="dual">
+            <div class="bar ns"></div>
+            <div class="bar ew"></div>
+            <div class="cursor"></div>
+            <div class="knob green" title="N–S turns green"></div>
+            <div class="knob red" title="N–S turns red"></div>
+          </div>
+          <div class="legend"><span>top: N–S lights</span><span>bottom: E–W lights</span></div>
+          <div class="btns">
+            <button id="applyAll">Copy to all</button>
+            <button id="selectAll">Select all</button>
+            <label class="toggle"><input type="checkbox" id="multi" /> multi-select</label>
+          </div>
+          <p class="hint">Tap an intersection to edit its lights (shift-click or “multi-select” to pick several). Intersections turn orange where cars are queuing.</p>
+        </section>
+      </aside>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

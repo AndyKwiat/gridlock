@@ -1,0 +1,25 @@
+# Gridlock
+
+A small traffic-light timing game (Bun + Vite + three.js, 2D top-down).
+
+A 5×5 grid of city blocks; each block is a parking garage with an entrance in the middle of each side. Cars
+drive between random garages, park for 5 ticks, then leave for another. Roads have one lane each way
+(right-hand traffic). Cars stop for cars ahead, obey the lights, yield on left turns, turn right on red after a
+stop, clear left turns on yellow, never block the box, and show turn signals. You control the lights.
+
+- **Cars**: add/remove instantly.
+- **Speed**: pause to 10× (1 tick = 1 s at 1×).
+- **Lights**: tap an intersection (shift-click / multi-select for several). *Cycle length* is 10–60 ticks; the
+  two-knob slider sets where in the cycle the N–S lights turn green and red. E–W gets the rest of the cycle;
+  the last tick of each green is yellow. The white line is the current point in the cycle.
+- Intersections tint orange where cars queue; garage roofs get lighter as they fill.
+
+```
+bun install
+bun run dev      # http://127.0.0.1:5173
+bun test         # simulation invariants (no collisions, no deadlock)
+./deploy.sh      # build + radify deploy gridlock dist
+```
+
+Code: `src/sim.ts` (cell-based simulation, no rendering), `src/main.ts` (three.js rendering + UI).
+`bun scripts/jam.ts 300` prints the chain of blocked cars after a run, for debugging jams.
