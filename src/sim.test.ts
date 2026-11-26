@@ -79,3 +79,15 @@ test("banning a turn mid-run reroutes cars already planning it", () => {
   for (let i = 0; i < 900; i++) sim.tick();
   expect(sim.bannedTaken).toBe(0);
 });
+
+test("mean speed metric and history", () => {
+  const sim = new Sim();
+  sim.addCars(100);
+  for (let i = 0; i < 300 * STEPS_PER_TICK; i++) sim.tick();
+  const m = sim.meanSpeed()!;
+  expect(m).toBeGreaterThan(0);
+  expect(m).toBeLessThan(20.1); // free-flow max: 3 cells/tick = 20 blocks/min
+  expect(sim.speedHistory.length).toBe(200);
+  expect(sim.speedHistory.every((v) => v > 0)).toBe(true);
+  console.log("mean speed", m.toFixed(2), "blocks/min");
+});

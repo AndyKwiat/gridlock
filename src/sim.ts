@@ -18,6 +18,8 @@ export const NI = N + 1; // intersections per side
 export const STEPS_PER_TICK = 3;
 export const PARK_TICKS = 5;
 export const YELLOW_TICKS = 1;
+export const SPEED_WINDOW = 50; // ticks averaged for the mean-speed metric
+export const SPEED_HISTORY = 200; // ticks shown in the speed graph
 const REROUTE_STEPS = 8 * STEPS_PER_TICK; // how long a car waits behind a jam before trying another way
 
 // Directions: 0=E 1=N 2=W 3=S (y is up)
@@ -120,6 +122,11 @@ export class Sim {
   bannedTaken = 0; // banned turns made because there was no other way
   tripTimes: number[] = []; // last 200 trip durations (ticks)
   tripDone: number[] = []; // step numbers of recent completions
+  /** Recent trips: straight-line distance between garages (cells) and trip time (ticks). */
+  speedLog: { step: number; speed: number }[] = [];
+  /** Mean speed (blocks/min) sampled once per tick, last SPEED_HISTORY ticks; carries the last value when no trips finished in the window. */
+  speedHistory: number[] = [];
+  lastSpeed: number | null = null;
 
   // Dijkstra scratch
   private dist = new Float64Array(this.nodeCount);
@@ -430,6 +437,10 @@ export class Sim {
     car.moved = true;
     car.state = "parked";
     car.parkAnim = true;
+    // straight-line distance from the entrance we left by to the one we arrived at
+    const ticks = (this.step - car.tripStart) / STEPS_PER_TICK;
+    const [ax, ay] = this.mouthCell(car.block, car.route[0].side);
+    if (ticks > 0) this.speedLog.push({ step: this.step, speed: Math.hypot(mx - ax, my - ay) / ticks });
     car.block = car.dest;
     car.timer = PARK_TICKS * STEPS_PER_TICK;
     this.parkedCount[car.block]++;
@@ -639,6 +650,28 @@ export class Sim {
     for (let i = 0; i < NI * NI; i++) this.congestion[i] = this.congestion[i] * 0.98 + stopped[i] * 0.02;
     const cutoff = this.step - 60 * STEPS_PER_TICK;
     while (this.tripDone.length && this.tripDone[0] < cutoff) this.tripDone.shift();
+    const scut = this.step - SPEED_WINDOW * STEPS_PER_TICK;
+    while (this.speedLog.length && this.speedLog[0].step <= scut) this.speedLog.shift();
+    if (this.step % STEPS_PER_TICK === 0) {
+      const m = this.meanSpeed();
+      if (m !== null) this.lastSpeed = m;
+      if (this.lastSpeed !== null) {
+        this.speedHistory.push(this.lastSpeed);
+        if (this.speedHistory.length > SPEED_HISTORY) this.speedHistory.shift();
+      }
+    }
+  }
+
+  /**
+   * Mean speed of trips finished in the last SPEED_WINDOW ticks: straight-line distance between the
+   * garage entrances used divided by trip time, in blocks per minute (1 block = block + road = P cells, 60 ticks = 1 min).
+   * null if no trip finished in the window.
+   */
+  meanSpeed(): number | null {
+    if (!this.speedLog.length) return null;
+    let sum = 0;
+    for (const t of this.speedLog) sum += t.speed;
+    return ((sum / this.speedLog.length) * 60) / P;
   }
 
   stats() {
@@ -658,6 +691,7 @@ export class Sim {
       parked: this.cars.length - driving,
       trips: this.trips,
       avgTrip,
+      meanSpeed: this.meanSpeed() ?? this.lastSpeed,
       tripsPerMin: window > 0 ? (this.tripDone.length * 60) / window : 0,
     };
   }

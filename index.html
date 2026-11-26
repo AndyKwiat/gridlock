@@ -31,6 +31,12 @@
           <input type="range" id="speed" min="0" max="10" step="0.5" value="1" />
         </section>
 
+        <section id="speedBox">
+          <div class="row"><span>Mean car speed <small>(last 50 ticks)</small></span><b id="meanSpeed" class="big">–</b></div>
+          <canvas id="speedGraph"></canvas>
+          <div class="axis"><span>−200 ticks</span><span>now</span></div>
+          <p class="hint">Straight-line distance between garage entrances ÷ trip time, in blocks/min. Dashed lines mark when you changed something.</p>
+        </section>
         <section id="stats"></section>
 
         <section id="lightPanel">

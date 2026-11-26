@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { type Light, Sim, SIZE, N, NI, P, L, STEPS_PER_TICK, DX, DY, rightOf, LEFT, YELLOW_TICKS } from "./sim";
+import { type Light, Sim, SIZE, N, NI, P, L, STEPS_PER_TICK, SPEED_HISTORY, DX, DY, rightOf, LEFT, YELLOW_TICKS } from "./sim";
 import "./style.css";
 
 const sim = new Sim();
@@ -255,6 +255,7 @@ const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as
 document.querySelectorAll<HTMLButtonElement>("[data-add]").forEach((btn) =>
   btn.addEventListener("click", () => {
     const k = Number(btn.dataset.add);
+    markChange();
     if (k > 0) sim.addCars(k);
     else sim.removeCars(-k);
     updateStats();
@@ -286,6 +287,88 @@ function updateStats() {
 setInterval(updateStats, 250);
 updateStats();
 
+// ---------- mean speed metric + graph ----------
+
+/** Ticks at which the player changed something, drawn as markers on the graph. */
+const changeTicks: number[] = [];
+function markChange() {
+  const t = Math.floor(sim.time);
+  if (changeTicks[changeTicks.length - 1] !== t) changeTicks.push(t);
+  while (changeTicks.length && changeTicks[0] < t - SPEED_HISTORY) changeTicks.shift();
+}
+
+const graph = $<HTMLCanvasElement>("#speedGraph");
+const meanSpeedEl = $("#meanSpeed");
+function niceMax(v: number) {
+  const steps = [1, 2, 2.5, 5, 10];
+  const mag = Math.pow(10, Math.floor(Math.log10(Math.max(v, 0.1))));
+  for (const k of steps) if (k * mag >= v) return k * mag;
+  return 10 * mag;
+}
+function drawSpeed() {
+  const m = sim.meanSpeed() ?? sim.lastSpeed;
+  meanSpeedEl.innerHTML = m === null ? "–" : `${m.toFixed(2)} <small>blocks/min</small>`;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const W = graph.clientWidth,
+    H = graph.clientHeight;
+  if (!W || !H) return;
+  if (graph.width !== Math.round(W * dpr) || graph.height !== Math.round(H * dpr)) {
+    graph.width = Math.round(W * dpr);
+    graph.height = Math.round(H * dpr);
+  }
+  const g = graph.getContext("2d")!;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, H);
+  const hist = sim.speedHistory;
+  const pad = { l: 30, r: 6, t: 8, b: 6 };
+  const pw = W - pad.l - pad.r,
+    ph = H - pad.t - pad.b;
+  const top = niceMax(Math.max(1, ...hist) * 1.1);
+  const xOf = (i: number) => pad.l + (i / (SPEED_HISTORY - 1)) * pw; // i: 0 = oldest slot, SPEED_HISTORY-1 = now
+  const yOf = (v: number) => pad.t + ph - (v / top) * ph;
+  // grid + labels
+  g.font = "10px system-ui, sans-serif";
+  g.textAlign = "right";
+  g.textBaseline = "middle";
+  for (let k = 0; k <= 4; k++) {
+    const v = (top * k) / 4,
+      y = yOf(v);
+    g.strokeStyle = k === 0 ? "#3a4350" : "#262c35";
+    g.beginPath();
+    g.moveTo(pad.l, y);
+    g.lineTo(W - pad.r, y);
+    g.stroke();
+    if (k % 2 === 0) {
+      g.fillStyle = "#9aa3ae";
+      g.fillText(String(+v.toFixed(1)), pad.l - 4, y);
+    }
+  }
+  // change markers
+  const now = Math.floor(sim.time);
+  g.strokeStyle = "#f5c54288";
+  g.setLineDash([3, 3]);
+  for (const t of changeTicks) {
+    const i = SPEED_HISTORY - 1 - (now - t);
+    if (i < 0) continue;
+    g.beginPath();
+    g.moveTo(xOf(i), pad.t);
+    g.lineTo(xOf(i), pad.t + ph);
+    g.stroke();
+  }
+  g.setLineDash([]);
+  if (!hist.length) return;
+  // line (newest value at the right edge)
+  const off = SPEED_HISTORY - hist.length;
+  g.beginPath();
+  hist.forEach((v, k) => (k ? g.lineTo(xOf(off + k), yOf(v)) : g.moveTo(xOf(off + k), yOf(v))));
+  g.lineTo(xOf(SPEED_HISTORY - 1), yOf(hist[hist.length - 1]));
+  g.strokeStyle = "#7dd3fc";
+  g.lineWidth = 1.8;
+  g.stroke();
+  g.lineWidth = 1;
+}
+setInterval(drawSpeed, 250);
+
 // ---------- panel: light timing ----------
 
 const selected = new Set<number>();
@@ -302,6 +385,7 @@ const noLeftEl = $<HTMLInputElement>("#noLeft");
 const noRightEl = $<HTMLInputElement>("#noRight");
 // turn bans change only the flag, leaving each selected intersection's timing alone
 function setBan(key: "noLeft" | "noRight", on: boolean) {
+  markChange();
   for (const i of selected) sim.lights[i][key] = on;
   syncPanel();
 }
@@ -311,6 +395,7 @@ noRightEl.addEventListener("change", () => setBan("noRight", noRightEl.checked))
 const primary = () => sim.lights[selected.values().next().value ?? 0];
 
 function applyToSelected(fn: (l: Light) => void) {
+  markChange();
   const p = { ...primary() };
   fn(p);
   for (const i of selected) Object.assign(sim.lights[i], p);
@@ -407,6 +492,7 @@ knobG.addEventListener("pointerdown", dragKnob("g"));
 knobR.addEventListener("pointerdown", dragKnob("r"));
 
 $("#applyAll").addEventListener("click", () => {
+  markChange();
   const p = primary();
   for (const l of sim.lights) Object.assign(l, p);
   syncPanel();

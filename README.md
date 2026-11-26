@@ -22,6 +22,9 @@ stop, clear left turns on yellow, never block the box, and show turn signals. Yo
 - **Turn bans**: per intersection, “No left turns” / “No right turns”. Cars plan routes around banned turns and
   reroute at the stop line if a ban appears mid-trip (only if there's truly no other way do they take it).
 - Intersections tint orange where cars queue; garage roofs get lighter as they fill.
+- **Mean car speed**: straight-line distance between the garage entrances a car left and arrived at ÷ trip time,
+  averaged over trips finished in the last 50 ticks (blocks/min). The graph shows it for the last 200 ticks (holding
+  the last value when no trip finished); dashed lines mark when you changed something, so you can see if it helped.
 
 ```
 bun install
