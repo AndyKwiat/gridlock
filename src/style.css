@@ -50,3 +50,4 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 #speedBox small { color: var(--dim); font-size: 12px; font-weight: normal; }
 #speedGraph { width: 100%; height: 110px; display: block; margin-top: 6px; background: #171b21; border-radius: 6px; }
 #speedBox .axis { display: flex; justify-content: space-between; gap: 6px; color: var(--dim); font-size: 11px; margin-top: 3px; }
+.checks { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }

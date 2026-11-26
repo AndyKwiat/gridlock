@@ -20,6 +20,9 @@ export const PARK_TICKS = 5;
 export const YELLOW_TICKS = 1;
 export const SPEED_WINDOW = 50; // ticks averaged for the mean-speed metric
 export const SPEED_HISTORY = 200; // ticks shown in the speed graph
+const LEARN_RATE = 0.1; // weight of each new report in the shared estimate
+const MEMORY_DECAY = 0.998; // per tick, toward free flow (half-life ≈ 350 ticks)
+const LEARNED_WEIGHT = 0.5; // how much of the learned delay goes into route costs
 const REROUTE_STEPS = 8 * STEPS_PER_TICK; // how long a car waits behind a jam before trying another way
 
 // Directions: 0=E 1=N 2=W 3=S (y is up)
@@ -50,6 +53,7 @@ export const inGrid = (x: number, y: number) => x >= 0 && y >= 0 && x < SIZE && 
 export const interOf = (x: number, y: number) => Math.floor(y / P) * NI + Math.floor(x / P);
 
 export interface Edge {
+  id: number; // index into Sim.edges / Sim.est
   from: number;
   to: number;
   kind: number;
@@ -97,6 +101,7 @@ export interface Car {
   signal: number; // -1 none, LEFT, RIGHT
   parkAnim: boolean; // just drove into the garage; still drawn for this step
   bannedOk?: Edge; // a banned turn this car has no way around
+  nodeArrive: number; // step the car reached the start of its current edge (-1 unknown)
 }
 
 const CAR_COLORS = [0xe8eef7, 0xf2c14e, 0x4ea8de, 0xf7845e, 0x9b5de5, 0x6bd425, 0xef476f, 0x06d6a0, 0xffd6a5, 0xa0c4ff];
@@ -110,10 +115,20 @@ export class Sim {
   keepClear = new Uint8Array(SIZE * SIZE); // lane cells in front of a garage mouth: don't stop on them
   nodeCount = SIZE * SIZE + N * N;
   adj: Edge[][] = [];
+  edges: Edge[] = [];
+  /**
+   * Shared road memory: every car reports how many steps each edge took it (including waiting at
+   * its start), and est[] is a moving average of those reports. Smart routing plans with est[]
+   * instead of the static free-flow costs. Estimates drift back to free flow when nobody reports.
+   */
+  smart = true;
+  est = new Float32Array(0);
+  free = new Float32Array(0);
   lights: Light[] = [];
   cars: Car[] = [];
   carById = new Map<number, Car>();
-  queues: Car[][] = [];
+  queues: Car[][] = []; // exit queue per garage entrance: index block*4 + side
+  noLeftOut = false; // global rule: cars may not turn left out of a garage
   parkedCount = new Int32Array(N * N);
   congestion = new Float32Array(NI * NI);
   step = 0;
@@ -162,7 +177,25 @@ export class Sim {
     this.buildRoadEdges();
     this.buildGarageEdges();
     for (let i = 0; i < NI * NI; i++) this.lights.push({ cycle: 30, g: 0, r: 15, noLeft: false, noRight: false });
-    for (let b = 0; b < N * N; b++) this.queues.push([]);
+    for (let q = 0; q < N * N * 4; q++) this.queues.push([]);
+    this.free = Float32Array.from(this.edges, (e) => e.cells.length);
+    this.est = Float32Array.from(this.free);
+  }
+
+  /** A car finished (or gave up waiting on) edge e after `steps` steps: update the shared estimate. */
+  private learn(e: Edge, steps: number) {
+    this.est[e.id] += (steps - this.est[e.id]) * LEARN_RATE;
+  }
+
+  /** Called when a car completes route edge e. */
+  private completed(car: Car, e: Edge) {
+    if (car.nodeArrive >= 0) this.learn(e, this.step - car.nodeArrive);
+    car.nodeArrive = this.step;
+  }
+
+  /** Learned delay of an edge relative to free flow (1 = free flow). */
+  delayRatio(e: Edge) {
+    return this.est[e.id] / this.free[e.id];
   }
 
   private isLane(x: number, y: number, dir: number) {
@@ -170,8 +203,9 @@ export class Sim {
   }
 
   private edge(p: Partial<Edge> & { from: number; to: number; kind: number; cells: number[] }): Edge {
-    const e: Edge = { turn: STRAIGHT, cost: 1, dir: -1, inter: -1, yieldCells: [], block: -1, side: -1, ...p };
+    const e: Edge = { id: this.edges.length, turn: STRAIGHT, cost: 1, dir: -1, inter: -1, yieldCells: [], block: -1, side: -1, ...p };
     this.adj[e.from].push(e);
+    this.edges.push(e);
     return e;
   }
 
@@ -292,7 +326,17 @@ export class Sim {
       if (u === dst) break;
       if (u >= SIZE * SIZE && u !== src) continue; // never drive through a garage
       for (const e of this.adj[u]) {
-        const nd = du + e.cost * (1 + Math.random() * 0.6) + (e === avoid ? 1000 : 0) + (this.banned(e) ? 500 : 0);
+        if (e.kind === K_GOUT && e.turn === LEFT && this.noLeftOut) continue;
+        // smart cars also count the cars already lined up at that garage exit
+        const queued = this.smart && e.kind === K_GOUT ? this.queues[e.block * 4 + e.side].length * this.est[e.id] : 0;
+        // static: free-flow cost with a turn penalty. smart: same, with a heavier turn penalty (a car
+        // waiting to turn also holds up the cars behind it) plus half the delay the group has learned.
+        // (Tuned in scripts/compare.ts; full weight on the learned delay made cars herd onto the same roads.)
+        const turnExtra = e.cost - this.free[e.id];
+        const base =
+          (this.smart ? this.free[e.id] + 1.5 * turnExtra + LEARNED_WEIGHT * (this.est[e.id] - this.free[e.id]) : e.cost) *
+          (1 + Math.random() * 0.6);
+        const nd = du + queued + base + (e === avoid ? 1000 : 0) + (this.banned(e) ? 500 : 0);
         if (nd < dist[e.to]) {
           dist[e.to] = nd;
           prev[e.to] = e;
@@ -357,6 +401,7 @@ export class Sim {
         color: CAR_COLORS[Math.floor(Math.random() * CAR_COLORS.length)],
         signal: -1,
         parkAnim: false,
+        nodeArrive: -1,
       };
       this.cars.push(car);
       this.carById.set(car.id, car);
@@ -375,9 +420,10 @@ export class Sim {
       for (const c of car.path) if (c >= 0 && this.resv[c] === car.id) this.resv[c] = -1;
       if (car.state !== "driving") {
         this.parkedCount[car.block]--;
-        const q = this.queues[car.block];
-        const qi = q.indexOf(car);
-        if (qi >= 0) q.splice(qi, 1);
+        if (car.state === "queued") {
+          const q = this.queueOf(car);
+          q.splice(q.indexOf(car), 1);
+        }
       }
       this.cars[k] = this.cars[this.cars.length - 1];
       this.cars.pop();
@@ -389,17 +435,28 @@ export class Sim {
     let dest = Math.floor(Math.random() * (N * N - 1));
     if (dest >= car.block) dest++;
     car.dest = dest;
-    car.route = this.route(car.block, dest);
-    car.ri = 0;
     car.state = "queued";
     car.tripStart = this.step;
     car.waitSteps = 0;
+    this.enqueue(car);
+  }
+
+  /** Plan a route from the car's garage and line it up at the entrance it will leave by. */
+  private enqueue(car: Car) {
+    car.route = this.route(car.block, car.dest);
+    car.ri = 0;
+    car.nodeArrive = -1; // set when it reaches the front of the queue
     const e = car.route[0];
     const [mx, my] = this.mouthCell(car.block, e.side);
     car.x = car.px = mx + 0.5;
     car.y = car.py = my + 0.5;
     car.heading = car.pheading = Math.atan2(DY[e.side], DX[e.side]);
-    this.queues[car.block].push(car);
+    this.queueOf(car).push(car);
+  }
+
+  /** Exit queue of a queued car (the entrance its route starts from). */
+  queueOf(car: Car): Car[] {
+    return this.queues[car.block * 4 + car.route[0].side];
   }
 
   private moveTo(car: Car, nc: number) {
@@ -421,6 +478,7 @@ export class Sim {
 
   private arrive(car: Car) {
     const e = car.route[car.ri - 1];
+    this.completed(car, e);
     if (car.cell >= 0) {
       this.occ[car.cell] = -1;
       if (this.resv[car.cell] === car.id) this.resv[car.cell] = -1;
@@ -459,7 +517,10 @@ export class Sim {
     if (this.occ[nc] !== -1) return false;
     this.moveTo(car, nc);
     car.path.shift();
-    if (!car.path.length) car.curTurn = -1;
+    if (!car.path.length) {
+      car.curTurn = -1;
+      this.completed(car, car.route[car.ri - 1]);
+    }
     return true;
   }
 
@@ -533,6 +594,7 @@ export class Sim {
         }
         this.moveTo(car, nc);
         car.ri++;
+        this.completed(car, e);
         return true;
       }
       return false;
@@ -543,6 +605,7 @@ export class Sim {
       if (r[0] !== e) {
         car.route = r;
         car.ri = 0;
+        car.nodeArrive = this.step;
         return false;
       }
       car.bannedOk = e;
@@ -567,10 +630,14 @@ export class Sim {
     const exit = e.cells[e.cells.length - 1];
     const o = this.occ[exit];
     if (o === -1 || this.isComing(o)) return;
+    // tell the others this way is jammed (we've waited at least this long and still can't go)
+    const waited = this.step - car.nodeArrive;
+    if (car.nodeArrive >= 0 && waited > this.est[e.id]) this.learn(e, waited);
     const r = this.route(car.block, car.dest, car.cell, e);
     if (r[0] !== e) {
       car.route = r;
       car.ri = 0;
+      car.nodeArrive = this.step;
     }
   }
 
@@ -591,8 +658,15 @@ export class Sim {
 
   private tryExit(car: Car): boolean {
     const e = car.route[0];
+    if (this.noLeftOut && e.turn === LEFT) {
+      // rule changed while we were waiting: pick another way out
+      this.queueOf(car).shift();
+      this.enqueue(car);
+      return false;
+    }
+    if (car.nodeArrive < 0) car.nodeArrive = this.step; // front of the queue: start timing the exit
     if (!this.canStart(car, e)) return false;
-    this.queues[car.block].shift();
+    this.queueOf(car).shift();
     this.parkedCount[car.block]--;
     car.state = "driving";
     return this.startManeuver(car, e);
@@ -629,7 +703,7 @@ export class Sim {
         if (car.moved) continue;
         if (car.state === "driving") {
           if (this.tryMove(car)) any = true;
-        } else if (car.state === "queued" && this.queues[car.block][0] === car) {
+        } else if (car.state === "queued" && this.queueOf(car)[0] === car) {
           if (this.tryExit(car)) any = true;
         }
       }
@@ -653,6 +727,10 @@ export class Sim {
     const scut = this.step - SPEED_WINDOW * STEPS_PER_TICK;
     while (this.speedLog.length && this.speedLog[0].step <= scut) this.speedLog.shift();
     if (this.step % STEPS_PER_TICK === 0) {
+      // memories fade: unreported edges drift back toward free flow
+      const est = this.est,
+        free = this.free;
+      for (let i = 0; i < est.length; i++) est[i] = free[i] + (est[i] - free[i]) * MEMORY_DECAY;
       const m = this.meanSpeed();
       if (m !== null) this.lastSpeed = m;
       if (this.lastSpeed !== null) {

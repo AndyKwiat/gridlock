@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { type Light, Sim, SIZE, N, NI, P, L, STEPS_PER_TICK, SPEED_HISTORY, DX, DY, rightOf, LEFT, YELLOW_TICKS } from "./sim";
+import { type Light, Sim, SIZE, N, NI, P, L, STEPS_PER_TICK, SPEED_HISTORY, K_GIN, DX, DY, rightOf, LEFT, YELLOW_TICKS } from "./sim";
 import "./style.css";
 
 const sim = new Sim();
@@ -149,6 +149,37 @@ function syncMarkers() {
   });
 }
 
+// learned-delay heatmap: one tile per lane cell, colored by how much slower than free flow the
+// shared memory says the way out of that cell is
+const hm = new THREE.Matrix4(),
+  hc = new THREE.Color();
+const laneCells: number[] = [];
+for (let c = 0; c < SIZE * SIZE; c++) if (sim.adj[c].length && sim.laneDir[c] >= 0) laneCells.push(c);
+const heat = new THREE.InstancedMesh(unit, new THREE.MeshBasicMaterial(), laneCells.length);
+laneCells.forEach((c, i) => {
+  hm.makeScale(1, 1, 1);
+  hm.setPosition((c % SIZE) + 0.5, Math.floor(c / SIZE) + 0.5, 0.012);
+  heat.setMatrixAt(i, hm);
+  heat.setColorAt(i, ROAD);
+});
+heat.visible = false;
+scene.add(heat);
+const HEAT_MID = new THREE.Color("#d97706"),
+  HEAT_HIGH = new THREE.Color("#dc2626");
+function updateHeat() {
+  if (!heat.visible) return;
+  laneCells.forEach((c, i) => {
+    let d = 0;
+    for (const e of sim.adj[c]) if (e.kind !== K_GIN) d = Math.max(d, sim.est[e.id] - sim.free[e.id]);
+    const t = Math.min(1, d / 15); // steps of extra delay
+    if (t < 0.5) hc.copy(ROAD).lerp(HEAT_MID, t * 2);
+    else hc.copy(HEAT_MID).lerp(HEAT_HIGH, (t - 0.5) * 2);
+    heat.setColorAt(i, hc);
+  });
+  heat.instanceColor!.needsUpdate = true;
+}
+setInterval(updateHeat, 300);
+
 // cars: instanced bodies, windshields and turn-signal boxes
 const MAX_CARS = 4000;
 const bodies = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.74, 0.48), new THREE.MeshBasicMaterial(), MAX_CARS);
@@ -198,7 +229,7 @@ function render(now: number) {
   for (const car of sim.cars) {
     let x: number, y: number, a: number;
     if (car.state === "queued") {
-      if (sim.queues[car.block][0] !== car) continue;
+      if (sim.queueOf(car)[0] !== car) continue;
       x = car.x;
       y = car.y;
       a = car.heading;
@@ -269,6 +300,22 @@ function setSpeed() {
 }
 speedEl.addEventListener("input", setSpeed);
 setSpeed();
+
+const smartEl = $<HTMLInputElement>("#smart");
+smartEl.addEventListener("change", () => {
+  markChange();
+  sim.smart = smartEl.checked;
+});
+const showDelayEl = $<HTMLInputElement>("#showDelay");
+showDelayEl.addEventListener("change", () => {
+  heat.visible = showDelayEl.checked;
+  updateHeat();
+});
+const noLeftOutEl = $<HTMLInputElement>("#noLeftOut");
+noLeftOutEl.addEventListener("change", () => {
+  markChange();
+  sim.noLeftOut = noLeftOutEl.checked;
+});
 
 const statsEl = $("#stats");
 function updateStats() {

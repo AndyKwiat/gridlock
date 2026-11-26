@@ -91,3 +91,27 @@ test("mean speed metric and history", () => {
   expect(sim.speedHistory.every((v) => v > 0)).toBe(true);
   console.log("mean speed", m.toFixed(2), "blocks/min");
 });
+
+test("no left turns out of garages", () => {
+  const sim = new Sim();
+  sim.addCars(200);
+  for (let i = 0; i < 100; i++) sim.tick();
+  sim.noLeftOut = true; // switched on mid-run: queued cars must re-plan
+  let leftOuts = 0;
+  for (let i = 0; i < 1500; i++) {
+    const queued = new Set(sim.cars.filter((c) => c.state === "queued").map((c) => c.id));
+    sim.tick();
+    for (const c of sim.cars) if (queued.has(c.id) && c.state === "driving" && c.route[0].turn === 1) leftOuts++;
+  }
+  expect(leftOuts).toBe(0);
+  expect(sim.trips).toBeGreaterThan(300);
+});
+
+test("smart routing learns delays from what cars report", () => {
+  const sim = new Sim();
+  sim.addCars(300);
+  for (let i = 0; i < 600; i++) sim.tick();
+  let slower = 0;
+  for (let i = 0; i < sim.est.length; i++) if (sim.est[i] > sim.free[i] + 1) slower++;
+  expect(slower).toBeGreaterThan(20); // red lights and queues show up as learned delay
+});

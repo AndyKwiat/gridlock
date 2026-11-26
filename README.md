@@ -14,7 +14,14 @@ drive (450 at start) between random garages, park for 5 ticks, then leave for an
 (right-hand traffic). Cars stop for cars ahead, obey the lights, yield on left turns, turn right on red after a
 stop, clear left turns on yellow, never block the box, and show turn signals. You control the lights.
 
-- **Cars**: add/remove instantly.
+- **Cars**: add/remove instantly. Each garage entrance has its own exit queue.
+- **Smart routing** (on by default): cars share a road memory. Every car reports how long each stretch of road,
+  turn and garage exit took it (waiting included); the group keeps a moving average that slowly fades back to
+  free flow, and new trips are planned with it (plus how many cars are already queued at each garage exit).
+  *Show learned delays* paints that memory on the map. `bun scripts/compare.ts 200 mixed` compares it with
+  static routing (with random light timings: ~+30% trips/min at 200 cars, ~+15% at 450; little difference with
+  the uniform default lights, where the static shortest paths are already about as good).
+- **No left turns out of garages**: optional global rule.
 - **Speed**: pause to 10× (1 tick = 1 s at 1×).
 - **Lights**: tap an intersection (shift-click / multi-select for several). *Cycle length* is 10–60 ticks; the
   two-knob slider sets where in the cycle the N–S lights turn green and red. E–W gets the rest of the cycle;
