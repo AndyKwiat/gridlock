@@ -410,3 +410,16 @@ test("extending the piece just laid re-curves it to flow into the new one", () =
   expect(v.planTrack(30, 58, 40, 70, R).adjust).not.toBeNull(); // ...so it may bend
   expect(v.planTrack(30, 50, 40, 40, R).adjust).toBeNull(); // the other line wasn't the last laid
 });
+
+test("delivery rate: linearly weighted average of the last 20 ticks", () => {
+  const w = new World(1, 0);
+  w.perTick = new Array(20).fill(0);
+  expect(w.rate()).toBe(0);
+  w.perTick[19] = 21; // newest tick, weight 20 of 210
+  expect(w.rate()).toBeCloseTo(2);
+  w.perTick = new Array(20).fill(0);
+  w.perTick[0] = 21; // oldest tick, weight 1 of 210
+  expect(w.rate()).toBeCloseTo(0.1);
+  w.perTick = new Array(20).fill(3);
+  expect(w.rate()).toBeCloseTo(3);
+});

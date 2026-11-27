@@ -29,7 +29,8 @@ const MIN_CLEAR = 1.5; // and the train in it must get its tail at least this fa
 export const MINE_HALF = 1.8;
 export const WAREHOUSE_HALF = 4;
 export const STOP_RANGE = { mine: 6, warehouse: 8.5 }; // track this close to a building's center makes a stop
-export const HISTORY = 300; // ticks kept for the graph
+export const HISTORY = 600; // ticks kept for the graph
+export const RATE_WINDOW = 20; // ticks in the delivery-rate average
 const MIN_LEN = 3;
 const ESCAPE = 15; // a branch must get clear of the track it leaves/joins within this distance
 const END_SNAP = 1.5; // a segment snap this close to its end snaps to the end node instead
@@ -202,8 +203,9 @@ export class World {
   time = 0; // ticks
   private tickAcc = 0;
   delivered = 0;
-  deliveries: { t: number; n: number }[] = [];
-  history: number[] = []; // cargo delivered in the previous 10 ticks, sampled every tick
+  private deliveredThisTick = 0;
+  perTick: number[] = []; // cargo delivered in each of the last RATE_WINDOW ticks, oldest first
+  history: number[] = []; // rate(), sampled every tick
   version = 0; // bumps whenever track changes
   lastSeg = -1; // the piece laid most recently (may be re-curved when extended)
 
@@ -904,16 +906,25 @@ export class World {
       t.cargo += take;
     } else if (t.cargo > 0) {
       this.delivered += t.cargo;
-      this.deliveries.push({ t: this.time, n: t.cargo });
+      this.deliveredThisTick += t.cargo;
       t.cargo = 0;
     }
   }
 
-  /** Cargo delivered to the warehouse in the last 10 ticks. */
-  per10() {
-    let n = 0;
-    for (const d of this.deliveries) if (d.t > this.time - 10) n += d.n;
-    return n;
+  /**
+   * Cargo delivered per tick: a weighted average over the last RATE_WINDOW ticks, where the newest tick
+   * counts RATE_WINDOW times as much as the oldest (weights fall off linearly).
+   */
+  rate() {
+    let sum = 0,
+      wsum = 0;
+    const n = this.perTick.length;
+    this.perTick.forEach((c, i) => {
+      const w = RATE_WINDOW - (n - 1 - i);
+      sum += w * c;
+      wsum += w;
+    });
+    return wsum ? sum / wsum : 0;
   }
 
   step(dt: number) {
@@ -922,8 +933,10 @@ export class World {
     while (this.tickAcc >= 1) {
       this.tickAcc -= 1;
       for (const m of this.mines) m.cargo = Math.min(MINE_CAP, m.cargo + 1);
-      while (this.deliveries.length && this.deliveries[0].t <= this.time - 10) this.deliveries.shift();
-      this.history.push(this.per10());
+      this.perTick.push(this.deliveredThisTick);
+      this.deliveredThisTick = 0;
+      if (this.perTick.length > RATE_WINDOW) this.perTick.shift();
+      this.history.push(this.rate());
       if (this.history.length > HISTORY) this.history.shift();
     }
     const bodies = new Map<Train, Body>();

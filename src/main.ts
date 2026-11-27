@@ -614,7 +614,7 @@ $("#newMap").addEventListener("click", () => {
 const statsEl = $("#stats");
 function updateStats() {
   $("#clock").textContent = `tick ${Math.floor(world.time)}`;
-  $("#per10").textContent = String(world.per10());
+  $("#per10").textContent = world.rate().toFixed(2);
   const onTrains = world.trains.reduce((a, t) => a + t.cargo, 0);
   const atMines = world.mines.reduce((a, m) => a + m.cargo, 0);
   const rows: [string, string][] = [
@@ -651,7 +651,7 @@ function drawGraph() {
   const pad = { l: 30, r: 6, t: 8, b: 6 };
   const pw = Wc - pad.l - pad.r,
     ph = Hc - pad.t - pad.b;
-  const top = niceMax(Math.max(10, ...hist) * 1.1);
+  const top = niceMax(Math.max(1, ...hist) * 1.1);
   const xOf = (i: number) => pad.l + (i / (HISTORY - 1)) * pw;
   const yOf = (v: number) => pad.t + ph - (v / top) * ph;
   g.font = "10px system-ui, sans-serif";
@@ -667,7 +667,7 @@ function drawGraph() {
     g.stroke();
     if (k % 2 === 0) {
       g.fillStyle = "#9aa3ae";
-      g.fillText(String(+v.toFixed(1)), pad.l - 4, y);
+      g.fillText(String(+v.toFixed(2)), pad.l - 4, y);
     }
   }
   const now = Math.floor(world.time);
