@@ -30,7 +30,7 @@ export const MINE_HALF = 1.8;
 export const WAREHOUSE_HALF = 4;
 export const STOP_RANGE = { mine: 6, warehouse: 8.5 }; // track this close to a building's center makes a stop
 export const HISTORY = 600; // ticks kept for the graph
-export const RATE_WINDOW = 20; // ticks in the delivery-rate average
+export const RATE_TAU = 50; // ticks: time constant of the delivery-rate average
 const MIN_LEN = 3;
 const ESCAPE = 15; // a branch must get clear of the track it leaves/joins within this distance
 const END_SNAP = 1.5; // a segment snap this close to its end snaps to the end node instead
@@ -204,7 +204,8 @@ export class World {
   private tickAcc = 0;
   delivered = 0;
   private deliveredThisTick = 0;
-  perTick: number[] = []; // cargo delivered in each of the last RATE_WINDOW ticks, oldest first
+  private ema = 0; // exponential moving average of cargo delivered per tick
+  private emaTicks = 0;
   history: number[] = []; // rate(), sampled every tick
   version = 0; // bumps whenever track changes
   lastSeg = -1; // the piece laid most recently (may be re-curved when extended)
@@ -913,19 +914,20 @@ export class World {
   }
 
   /**
-   * Cargo delivered per tick: a weighted average over the last RATE_WINDOW ticks, where the newest tick
-   * counts RATE_WINDOW times as much as the oldest (weights fall off linearly).
+   * Cargo delivered per tick: an exponential moving average with a time constant of RATE_TAU ticks
+   * (each tick, the average moves 1/RATE_TAU of the way toward that tick's deliveries). Deliveries come in
+   * lumps of up to 30, so a long memory keeps the number steady. For the first ticks the average is
+   * rescaled so it doesn't start out dragged toward zero.
    */
   rate() {
-    let sum = 0,
-      wsum = 0;
-    const n = this.perTick.length;
-    this.perTick.forEach((c, i) => {
-      const w = RATE_WINDOW - (n - 1 - i);
-      sum += w * c;
-      wsum += w;
-    });
-    return wsum ? sum / wsum : 0;
+    if (!this.emaTicks) return 0;
+    return this.ema / (1 - Math.pow(1 - 1 / RATE_TAU, this.emaTicks));
+  }
+
+  /** Feed one tick's deliveries into the average. */
+  recordTick(delivered: number) {
+    this.ema += (delivered - this.ema) / RATE_TAU;
+    this.emaTicks++;
   }
 
   step(dt: number) {
@@ -934,9 +936,8 @@ export class World {
     while (this.tickAcc >= 1) {
       this.tickAcc -= 1;
       for (const m of this.mines) m.cargo = Math.min(MINE_CAP, m.cargo + 1);
-      this.perTick.push(this.deliveredThisTick);
+      this.recordTick(this.deliveredThisTick);
       this.deliveredThisTick = 0;
-      if (this.perTick.length > RATE_WINDOW) this.perTick.shift();
       this.history.push(this.rate());
       if (this.history.length > HISTORY) this.history.shift();
     }

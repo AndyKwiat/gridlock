@@ -33,10 +33,10 @@
         </section>
 
         <section id="speedBox">
-          <div class="row"><span>Cargo / tick <small>(weighted, last 20 ticks)</small></span><b id="per10" class="big">0</b></div>
+          <div class="row"><span>Cargo / tick <small>(moving average)</small></span><b id="per10" class="big">0</b></div>
           <canvas id="graph"></canvas>
           <div class="axis"><span>−600 ticks</span><span>now</span></div>
-          <p class="hint">Cargo delivered to the warehouse per tick, averaged over the last 20 ticks with recent ticks weighted more (newest 20×, oldest 1×). Dashed lines mark when you changed track or trains.</p>
+          <p class="hint">Cargo delivered to the warehouse per tick, as an exponential moving average (recent ticks count more, fading over ~50 ticks), so the lumps of 30 per train even out. Dashed lines mark when you changed track or trains.</p>
         </section>
 
         <section id="stats"></section>

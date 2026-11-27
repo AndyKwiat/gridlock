@@ -411,17 +411,22 @@ test("extending the piece just laid re-curves it to flow into the new one", () =
   expect(v.planTrack(30, 50, 40, 40, R).adjust).toBeNull(); // the other line wasn't the last laid
 });
 
-test("delivery rate: linearly weighted average of the last 20 ticks", () => {
+test("delivery rate: exponential moving average, steady under lumpy deliveries", () => {
   const w = new World(1, 0);
-  w.perTick = new Array(20).fill(0);
   expect(w.rate()).toBe(0);
-  w.perTick[19] = 21; // newest tick, weight 20 of 210
-  expect(w.rate()).toBeCloseTo(2);
-  w.perTick = new Array(20).fill(0);
-  w.perTick[0] = 21; // oldest tick, weight 1 of 210
-  expect(w.rate()).toBeCloseTo(0.1);
-  w.perTick = new Array(20).fill(3);
-  expect(w.rate()).toBeCloseTo(3);
+  w.recordTick(3);
+  expect(w.rate()).toBeCloseTo(3); // rescaled at the start: not dragged toward 0
+  // a steady 1 cargo/tick delivered as 30 every 30 ticks
+  const v = new World(1, 0);
+  const seen: number[] = [];
+  for (let t = 0; t < 600; t++) {
+    v.recordTick(t % 30 === 29 ? 30 : 0);
+    if (t >= 300) seen.push(v.rate());
+  }
+  const lo = Math.min(...seen),
+    hi = Math.max(...seen);
+  expect(lo).toBeGreaterThan(0.7);
+  expect(hi).toBeLessThan(1.5);
 });
 
 test("a full train rolls past a mine; a train with room stops", () => {
