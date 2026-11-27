@@ -18,8 +18,8 @@ everything.
   so the line flows into the new one (the preview shows it) instead of making S-bends.
 - **Train** (tap a track): places a 3-car train with its front at that point. Trains never collide: they keep a
   gap behind the train ahead and take turns through junctions. A dead end stops a train for good.
-- **Cargo:** mines make 1 cargo per tick, up to 30. A train holds 30 (10 per car). Trains stop at every mine stop
-  and take what they can; they stop at the warehouse only when carrying something. Each stop takes 2 ticks.
+- **Cargo:** mines make 1 cargo per tick, up to 30. A train holds 30 (10 per car). Trains stop at mines when they have room
+  (and take what they can; a full train rolls through) and at the warehouse only when carrying something. Each stop takes 2 ticks.
 - **Speed:** pause to 10× (1 tick = 1 s at 1×). The panel shows cargo delivered per tick (a weighted average over the
   last 20 ticks; newest weighs 20×, oldest 1×) and a 600-tick graph of it; dashed lines mark when you changed track or trains.
 - Your map is saved in the browser. Pinch or scroll to zoom; two fingers or right-drag to pan.

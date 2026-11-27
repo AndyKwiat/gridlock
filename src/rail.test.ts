@@ -423,3 +423,38 @@ test("delivery rate: linearly weighted average of the last 20 ticks", () => {
   w.perTick = new Array(20).fill(3);
   expect(w.rate()).toBeCloseTo(3);
 });
+
+test("a full train rolls past a mine; a train with room stops", () => {
+  const w = new World(1, 0);
+  w.mines.push({ id: 99, kind: "mine", x: 40, y: 25, half: 1.8, cargo: 30, name: "Mine X" });
+  w.buildings.push(w.mines[0]);
+  lay(w, [
+    [10, 20],
+    [70, 20],
+  ]);
+  const seg = [...w.segs.values()][0];
+  expect(seg.stops.length).toBe(1);
+  const place = (cargo: number) => {
+    const p = w.planTrain(22, 20, 1.5);
+    expect(p.ok).toBe(true);
+    const t = w.placeTrain(p)!;
+    t.cargo = cargo;
+    return t;
+  };
+  const full = place(30);
+  let stoppedFull = false;
+  for (let i = 0; i < 400 && full.s < seg.len - 0.1; i++) {
+    w.step(0.05);
+    if (full.dwell > 0) stoppedFull = true;
+  }
+  expect(stoppedFull).toBe(false);
+  w.removeTrain(full);
+  const partial = place(25);
+  let stopped = false;
+  for (let i = 0; i < 400 && partial.s < seg.len - 0.1; i++) {
+    w.step(0.05);
+    if (partial.dwell > 0) stopped = true;
+  }
+  expect(stopped).toBe(true);
+  expect(partial.cargo).toBe(30);
+});

@@ -811,8 +811,9 @@ export class World {
     this.version++;
   }
 
+  /** Mines: only with room to load. Warehouse: only with something to unload. */
   private wantsStop(t: Train, st: Stop) {
-    return st.building.kind === "mine" || t.cargo > 0;
+    return st.building.kind === "mine" ? t.cargo < CAPACITY : t.cargo > 0;
   }
 
   private moveTrain(t: Train, dt: number, bodies: Map<Train, Body>) {
