@@ -582,7 +582,9 @@ export class World {
     if (!n || !this.isJunction(n)) return;
     this.claims.set(nodeId, t.id);
     t.claims.add(nodeId);
-    t.crossed.add(nodeId);
+    // only junctions behind the front count as passed; one just ahead is held until the train gets through it
+    const front = this.segs.get(t.path[t.path.length - 1])!;
+    if (front.b !== nodeId) t.crossed.add(nodeId);
   }
 
   stopBuildings(): Set<Building> {
