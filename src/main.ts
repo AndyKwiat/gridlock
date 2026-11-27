@@ -19,7 +19,7 @@ import "./style.css";
 
 // ---------- world (saved in this browser) ----------
 
-const SAVE_KEY = "gridlock-rail-v1";
+const SAVE_KEY = "gridlock-rail-v2"; // v1 maps were half the size
 function load(): World {
   try {
     const raw = localStorage.getItem(SAVE_KEY);
@@ -477,7 +477,7 @@ canvas.addEventListener("pointermove", (e) => {
       view.cx -= w1.x - w0.x;
       view.cy -= w1.y - w0.y;
     }
-    if (pinchDist > 0) zoom = Math.max(1, Math.min(5, zoom * (d / pinchDist)));
+    if (pinchDist > 0) zoom = Math.max(1, Math.min(10, zoom * (d / pinchDist)));
     pinchDist = d;
     pinchMid = mid;
     clampView();
@@ -569,7 +569,7 @@ canvas.addEventListener(
   (e) => {
     e.preventDefault();
     const before = toWorld(e.clientX, e.clientY);
-    zoom = Math.max(1, Math.min(5, zoom * Math.exp(-e.deltaY * 0.0015)));
+    zoom = Math.max(1, Math.min(10, zoom * Math.exp(-e.deltaY * 0.0015)));
     updateCamera();
     const after = toWorld(e.clientX, e.clientY);
     view.cx += before.x - after.x;

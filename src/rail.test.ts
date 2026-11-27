@@ -203,7 +203,7 @@ test("splits and merges: no collisions, cargo flows from a mine to the warehouse
 
 test("delivery loop: mine -> warehouse", () => {
   const w = new World(1, 0);
-  w.mines.push({ id: 99, kind: "mine", x: 9, y: H / 2, half: 1.8, cargo: 0, name: "Mine X" });
+  w.mines.push({ id: 99, kind: "mine", x: W / 2 - 51, y: H / 2, half: 1.8, cargo: 0, name: "Mine X" });
   w.buildings.push(w.mines[0]);
   // an ellipse whose ends pass next to the mine (left) and the warehouse (right)
   const pts: [number, number][] = [];

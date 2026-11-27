@@ -10,8 +10,8 @@
 // claim a junction (split or merge) before it gets close and hold it until its tail is clear,
 // because branches leave a junction side by side and would otherwise overlap.
 
-export const W = 120;
-export const H = 80;
+export const W = 240;
+export const H = 160;
 export const TRAIN_SPEED = 6; // units per tick
 export const CAR_LEN = 2.4;
 export const CAR_W = 1.2;
@@ -210,7 +210,7 @@ export class World {
   version = 0; // bumps whenever track changes
   lastSeg = -1; // the piece laid most recently (may be re-curved when extended)
 
-  constructor(seed = Math.floor(Math.random() * 1e9), mineCount = 9) {
+  constructor(seed = Math.floor(Math.random() * 1e9), mineCount = 27) {
     this.seed = seed;
     const rnd = mulberry32(seed);
     this.warehouse = { id: 0, kind: "warehouse", x: W / 2, y: H / 2, half: WAREHOUSE_HALF, cargo: 0, name: "Warehouse" };
