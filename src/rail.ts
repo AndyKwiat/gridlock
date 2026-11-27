@@ -3,7 +3,7 @@
 // Track is a directed graph. Nodes are points with a fixed direction; segments are cubic Bezier
 // curves from node a to node b that leave a along a's direction and arrive at b along b's
 // direction. Because every node has one direction, all track through it flows the same way:
-// a node can have up to 2 outgoing segments (a split; trains pick 50/50) and up to 2 incoming
+// a node can have up to 2 outgoing segments (a fork; trains are dealt out by a set ratio) and up to 2 incoming
 // ones (a merge). Joining against the direction, or crossing tracks without a junction, is refused.
 //
 // Trains are 3 cars. They keep a headway to any train ahead on their path, and a train must
@@ -31,6 +31,7 @@ export const WAREHOUSE_HALF = 4;
 export const STOP_RANGE = { mine: 6, warehouse: 8.5 }; // track this close to a building's center makes a stop
 export const HISTORY = 300; // ticks kept for the graph
 const MIN_LEN = 3;
+const ESCAPE = 15; // a branch must get clear of the track it leaves/joins within this distance
 const END_SNAP = 1.5; // a segment snap this close to its end snaps to the end node instead
 const MAX_TURN_COS = -0.2; // track may bend at most ~100° from its direction over one piece
 const LUT_N = 64;
@@ -53,6 +54,8 @@ export interface Node {
   dy: number;
   ins: number[];
   outs: number[];
+  split: number; // at a fork: % of trains sent down outs[0] (the rest take outs[1])
+  sent: [number, number]; // trains sent each way so far, to keep the ratio exact
 }
 export interface Stop {
   s: number;
@@ -93,6 +96,8 @@ export interface TrackPlan {
   end: Snap;
   p: number[] | null;
   stops: Building[];
+  /** Re-curve the piece laid just before this one so the line flows into the new piece. */
+  adjust: { seg: Seg; p: number[]; dx: number; dy: number } | null;
 }
 export interface TrainPlan {
   ok: boolean;
@@ -200,7 +205,7 @@ export class World {
   deliveries: { t: number; n: number }[] = [];
   history: number[] = []; // cargo delivered in the previous 10 ticks, sampled every tick
   version = 0; // bumps whenever track changes
-  rand = Math.random;
+  lastSeg = -1; // the piece laid most recently (may be re-curved when extended)
 
   constructor(seed = Math.floor(Math.random() * 1e9), mineCount = 9) {
     this.seed = seed;
@@ -219,6 +224,14 @@ export class World {
   // ---- geometry ----
 
   private makeSeg(a: number, b: number, p: number[]): Seg {
+    const seg: Seg = { id: this.nextId++, a, b, p, len: 0, lut: new Float64Array(LUT_N + 1), poly: [], stops: [] };
+    this.setGeom(seg, p);
+    return seg;
+  }
+
+  /** (Re)compute a segment's curve-derived data. */
+  private setGeom(seg: Seg, p: number[]) {
+    seg.p = p;
     const lut = new Float64Array(LUT_N + 1);
     let [px, py] = bz(p, 0);
     for (let i = 1; i <= LUT_N; i++) {
@@ -227,7 +240,9 @@ export class World {
       px = x;
       py = y;
     }
-    return { id: this.nextId++, a, b, p, len: lut[LUT_N], lut, poly: samplePoly(p, 32), stops: [] };
+    seg.lut = lut;
+    seg.len = lut[LUT_N];
+    seg.poly = samplePoly(p, 32);
   }
 
   tToS(seg: Seg, t: number) {
@@ -328,13 +343,41 @@ export class World {
   planTrack(x0: number, y0: number, x1: number, y1: number, r: number): TrackPlan {
     const start = this.snapAt(x0, y0, r);
     let end = this.snapAt(x1, y1, r);
-    const plan: TrackPlan = { ok: false, reason: "", start, end, p: null, stops: [] };
+    if (start.kind === "node" && end.kind === "node" && start.node === end.node) end = { kind: "free", x: x1, y: y1 };
+    // Extending the free end of the piece just laid? Then that piece may bend to flow into this one
+    // (aim the joint at the new end, like a spline) instead of making an S.
+    const prev = this.smoothable(start);
+    if (prev && start.kind === "node") {
+      const a = this.nodes.get(prev.a)!;
+      const d = norm(end.x - a.x, end.y - a.y);
+      const pPrev = curveFor(a.x, a.y, [a.dx, a.dy], start.x, start.y, d);
+      const ca = norm(start.x - a.x, start.y - a.y);
+      const okTurns = a.dx * ca[0] + a.dy * ca[1] >= MAX_TURN_COS && d[0] * ca[0] + d[1] * ca[1] >= MAX_TURN_COS;
+      const aSnap: Snap = { kind: "node", x: a.x, y: a.y, node: a };
+      if (okTurns && !this.curveProblem(pPrev, aSnap, start, new Set([prev.id]), [])) {
+        const plan = this.planWith(start, end, d, { seg: prev, p: pPrev, dx: d[0], dy: d[1] });
+        if (plan.ok) return plan;
+      }
+    }
+    return this.planWith(start, end, null, null);
+  }
+
+  /** The piece we may re-curve when extending from this snap: the last piece laid, ending in a bare end. */
+  private smoothable(start: Snap): Seg | null {
+    if (start.kind !== "node" || start.node.ins.length !== 1 || start.node.outs.length !== 0) return null;
+    const seg = this.segs.get(start.node.ins[0])!;
+    if (seg.id !== this.lastSeg) return null;
+    if (this.trains.some((t) => t.path.includes(seg.id))) return null;
+    return seg;
+  }
+
+  private planWith(start: Snap, end: Snap, startDir: [number, number] | null, adjust: TrackPlan["adjust"]): TrackPlan {
+    const plan: TrackPlan = { ok: false, reason: "", start, end, p: null, stops: [], adjust };
     const fail = (reason: string) => ((plan.reason = reason), plan);
-    if (start.kind === "node" && end.kind === "node" && start.node === end.node) end = plan.end = { kind: "free", x: x1, y: y1 };
     const chord = Math.hypot(end.x - start.x, end.y - start.y);
     if (chord < MIN_LEN) return fail("Drag further to lay track");
     const c = norm(end.x - start.x, end.y - start.y);
-    const d0 = this.snapDir(start) ?? c;
+    const d0 = startDir ?? this.snapDir(start) ?? c;
     const cos0 = d0[0] * c[0] + d0[1] * c[1];
     const k = 2 * cos0;
     const d1 = this.snapDir(end) ?? norm(k * c[0] - d0[0], k * c[1] - d0[1]); // free end: mirror of d0 (an arc)
@@ -348,25 +391,40 @@ export class World {
       return fail("Already connected");
     if ((start.kind === "node" && end.kind === "seg" && end.seg.a === start.node.id) || (start.kind === "seg" && end.kind === "node" && start.seg.b === end.node.id))
       return fail("That would run on top of the existing track");
-    const pts = samplePoly(plan.p, 40);
+    const problem = this.curveProblem(plan.p, start, end, adjust ? new Set([adjust.seg.id]) : new Set(), adjust ? [samplePoly(adjust.p, 32)] : []);
+    if (problem) return fail(problem);
+    plan.stops = this.stopsFor(samplePoly(plan.p, 40)).map((x) => x.building);
+    if (adjust) for (const b of this.stopsFor(samplePoly(adjust.p, 40))) if (!plan.stops.includes(b.building)) plan.stops.push(b.building);
+    plan.ok = true;
+    return plan;
+  }
+
+  /**
+   * What's wrong with laying curve p between these snaps, if anything: off the map, through a building,
+   * crossing track, or running right alongside it. `ignore` segments are left out (they're being
+   * replaced); `extra` polylines (replacements) count as track joined at the start.
+   */
+  private curveProblem(p: number[], start: Snap, end: Snap, ignore: Set<number>, extra: number[][]): string {
+    const pts = samplePoly(p, 40);
     for (let i = 0; i < pts.length; i += 2) {
       const x = pts[i],
         y = pts[i + 1];
-      if (x < 0.5 || y < 0.5 || x > W - 0.5 || y > H - 0.5) return fail("Off the map");
-      for (const b of this.buildings) if (Math.abs(x - b.x) < b.half + 0.7 && Math.abs(y - b.y) < b.half + 0.7) return fail(`Can't build through ${b.name}`);
+      if (x < 0.5 || y < 0.5 || x > W - 0.5 || y > H - 0.5) return "Off the map";
+      for (const b of this.buildings) if (Math.abs(x - b.x) < b.half + 0.7 && Math.abs(y - b.y) < b.half + 0.7) return `Can't build through ${b.name}`;
     }
+    const others: { id: number; poly: number[] }[] = [];
+    for (const seg of this.segs.values()) if (!ignore.has(seg.id)) others.push({ id: seg.id, poly: seg.poly });
+    extra.forEach((poly) => others.push({ id: -1, poly }));
     // crossings (ignoring the joints at either end)
     const near = (x: number, y: number) => Math.hypot(x - start.x, y - start.y) < 1.6 || Math.hypot(x - end.x, y - end.y) < 1.6;
-    for (const seg of this.segs.values()) {
-      const q = seg.poly;
+    for (const { poly: q } of others)
       for (let i = 0; i + 3 < pts.length; i += 2)
         for (let j = 0; j + 3 < q.length; j += 2) {
           const hit = segsCross(pts[i], pts[i + 1], pts[i + 2], pts[i + 3], q[j], q[j + 1], q[j + 2], q[j + 3]);
-          if (hit && !near(hit[0], hit[1])) return fail("Tracks can't cross — join them instead");
+          if (hit && !near(hit[0], hit[1])) return "Tracks can't cross — join them instead";
         }
-    }
-    // running alongside other track (away from the joints) would let trains overlap
-    // (a branch leaves its parent track side by side, so the track joined at each end gets some slack there)
+    // Running alongside other track would let trains overlap. A branch starts out side by side with the
+    // track it leaves (or joins), so for that track it must pull clear within ESCAPE units and stay clear.
     const related = (snap: Snap) => {
       const ids = new Set<number>();
       if (snap.kind === "seg") ids.add(snap.seg.id);
@@ -375,20 +433,30 @@ export class World {
     };
     const relStart = related(start),
       relEnd = related(end);
-    for (let i = 0; i < pts.length; i += 2) {
-      const x = pts[i],
-        y = pts[i + 1];
-      const nearStart = Math.hypot(x - start.x, y - start.y) < 9,
-        nearEnd = Math.hypot(x - end.x, y - end.y) < 9;
-      for (const seg of this.segs.values()) {
-        if ((nearStart && relStart.has(seg.id)) || (nearEnd && relEnd.has(seg.id))) continue;
-        if (polyDist(seg.poly, x, y) < SIDE_CLEAR) return fail("Too close to other track");
+    relStart.add(-1); // replacement pieces join at the start
+    const n = pts.length / 2;
+    const along: number[] = [0];
+    for (let i = 1; i < n; i++) along.push(along[i - 1] + Math.hypot(pts[2 * i] - pts[2 * i - 2], pts[2 * i + 1] - pts[2 * i - 1]));
+    const total = along[n - 1];
+    for (const { id, poly } of others) {
+      const d = (i: number) => polyDist(poly, pts[2 * i], pts[2 * i + 1]);
+      let lo = 0,
+        hi = n - 1;
+      if (relStart.has(id)) {
+        while (lo < n && d(lo) < SIDE_CLEAR) {
+          if (along[lo] > ESCAPE) return "Too close to other track";
+          lo++;
+        }
       }
+      if (relEnd.has(id)) {
+        while (hi >= lo && d(hi) < SIDE_CLEAR) {
+          if (total - along[hi] > ESCAPE) return "Too close to other track";
+          hi--;
+        }
+      }
+      for (let i = lo; i <= hi; i++) if (d(i) < SIDE_CLEAR) return "Too close to other track";
     }
-    plan.stops = this.stopsFor(pts).map((x) => x.building);
-    plan.ok = true;
-    plan.reason = "";
-    return plan;
+    return "";
   }
 
   commitTrack(plan: TrackPlan, r = 0.3): Seg | null {
@@ -406,15 +474,22 @@ export class World {
       }
       return this.addNode(s.x, s.y, d[0], d[1]);
     };
+    if (plan.adjust && plan.start.kind === "node") {
+      const n = plan.start.node;
+      n.dx = plan.adjust.dx;
+      n.dy = plan.adjust.dy;
+      this.setGeom(plan.adjust.seg, plan.adjust.p);
+    }
     const a = nodeFor(plan.start, d0);
     const b = nodeFor(plan.end, d1);
     const seg = this.addSeg(a, b, curveFor(a.x, a.y, [a.dx, a.dy], b.x, b.y, [b.dx, b.dy]));
+    this.lastSeg = seg.id;
     this.changed();
     return seg;
   }
 
   private addNode(x: number, y: number, dx: number, dy: number): Node {
-    const n: Node = { id: this.nextId++, x, y, dx, dy, ins: [], outs: [] };
+    const n: Node = { id: this.nextId++, x, y, dx, dy, ins: [], outs: [], split: 50, sent: [0, 0] };
     this.nodes.set(n.id, n);
     return n;
   }
@@ -428,6 +503,7 @@ export class World {
 
   /** Cut a segment in two at t; returns the new node. Trains on it are moved onto the pieces. */
   splitSeg(seg: Seg, t: number): Node {
+    this.lastSeg = -1;
     const [pl, pr] = splitBz(seg.p, t);
     const [dx, dy] = norm(...bzd(seg.p, t));
     const n = this.addNode(pl[6], pl[7], dx, dy);
@@ -460,6 +536,7 @@ export class World {
   }
 
   deleteSeg(seg: Seg) {
+    this.lastSeg = -1;
     this.trains.filter((t) => t.path.includes(seg.id)).forEach((t) => this.removeTrain(t));
     const a = this.nodes.get(seg.a)!,
       b = this.nodes.get(seg.b)!;
@@ -506,7 +583,7 @@ export class World {
       const pts = samplePoly(seg.p, LUT_N);
       seg.stops = this.stopsFor(pts)
         .map(({ building, i }) => {
-          const s = seg.lut[i];
+          const s = Math.max(0.05, seg.lut[i]); // never exactly at the start, where an arriving train would skip it
           const [x, y] = bz(seg.p, i / LUT_N);
           return { s, building, x, y };
         })
@@ -706,11 +783,30 @@ export class World {
   private nextSeg(t: Train, k: number): Seg | null {
     while (t.plan.length <= k) {
       const base = this.segs.get(t.plan.length ? t.plan[t.plan.length - 1] : t.path[t.path.length - 1])!;
-      const outs = this.nodes.get(base.b)!.outs;
-      if (!outs.length) return null;
-      t.plan.push(outs[Math.floor(this.rand() * outs.length)]);
+      const node = this.nodes.get(base.b)!;
+      if (!node.outs.length) return null;
+      t.plan.push(node.outs[node.outs.length > 1 ? this.forkChoice(node) : 0]);
     }
     return this.segs.get(t.plan[k]) ?? null;
+  }
+
+  /** Which way a fork sends the next train: whichever side is furthest behind its share (no dice). */
+  private forkChoice(n: Node): number {
+    const share = n.split / 100;
+    const total = n.sent[0] + n.sent[1] + 1;
+    const i = share * total - n.sent[0] >= (1 - share) * total - n.sent[1] ? 0 : 1;
+    n.sent[i]++;
+    return i;
+  }
+
+  static readonly FORK_STEPS = [50, 60, 70, 80, 90, 100, 40, 30, 20, 10, 0];
+  /** Tap on a fork: next ratio. */
+  cycleFork(n: Node) {
+    const steps = World.FORK_STEPS;
+    n.split = steps[(steps.indexOf(n.split) + 1) % steps.length];
+    n.sent = [0, 0];
+    for (const t of this.trains) t.plan = []; // re-decide with the new ratio
+    this.version++;
   }
 
   private wantsStop(t: Train, st: Stop) {
@@ -854,7 +950,7 @@ export class World {
     return {
       seed: this.seed,
       nextId: this.nextId,
-      nodes: [...this.nodes.values()].map(({ id, x, y, dx, dy }) => ({ id, x, y, dx, dy })),
+      nodes: [...this.nodes.values()].map(({ id, x, y, dx, dy, split }) => ({ id, x, y, dx, dy, split })),
       segs: [...this.segs.values()].map(({ id, a, b, p }) => ({ id, a, b, p })),
       trains: this.trains.map(({ path, s, cargo, color }) => ({ path, s, cargo, color })),
       mines: this.mines.map((m) => m.cargo),
@@ -863,7 +959,7 @@ export class World {
 
   static fromJSON(j: ReturnType<World["toJSON"]>): World {
     const w = new World(j.seed);
-    for (const n of j.nodes) w.nodes.set(n.id, { ...n, ins: [], outs: [] });
+    for (const n of j.nodes) w.nodes.set(n.id, { ...n, split: n.split ?? 50, ins: [], outs: [], sent: [0, 0] });
     for (const s of j.segs) {
       const seg = w.makeSeg(s.a, s.b, s.p);
       seg.id = s.id;

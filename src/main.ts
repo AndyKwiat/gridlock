@@ -214,14 +214,29 @@ function buildMap() {
 // ---------- track (rebuilt whenever it changes) ----------
 
 let builtVersion = -1;
+const segGroups = new Map<number, THREE.Group>();
+const forkLabelCache = new Map<string, THREE.MeshBasicMaterial>();
+function forkLabelMat(text: string, dim: boolean) {
+  const key = text + dim;
+  if (!forkLabelCache.has(key)) {
+    const l = label(text, 2.6, 1.3, dim ? "#94a3b8" : "#ffffff", dim ? "#0008" : "#1d4ed8dd");
+    forkLabelCache.set(key, l.mesh.material as THREE.MeshBasicMaterial);
+  }
+  return forkLabelCache.get(key)!;
+}
+
 function buildTrack() {
   builtVersion = world.version;
   trackGroup.traverse((o) => {
     if (o instanceof THREE.Mesh && o.geometry !== unit) o.geometry.dispose();
   });
   trackGroup.clear();
+  segGroups.clear();
   for (const seg of world.segs.values()) {
-    trackMeshes(samplePts(seg.p), trackGroup, 0.1);
+    const g = new THREE.Group();
+    trackGroup.add(g);
+    segGroups.set(seg.id, g);
+    trackMeshes(samplePts(seg.p), g, 0.1);
     for (const st of seg.stops) {
       // platform beside the track, plus a link to the building
       const [, , ang] = world.at(seg, st.s);
@@ -247,6 +262,24 @@ function buildTrack() {
     } else if (world.isJunction(n)) {
       const r = ring(trackGroup, 0.75, 0.2, "#e5e7eb", 0.8);
       r.position.set(n.x, n.y, 0.15);
+    }
+    if (n.outs.length === 2) {
+      // fork: label each branch with its share of trains, on the outside of the split
+      const segs = n.outs.map((id) => world.segs.get(id)!);
+      const at = segs.map((g) => world.at(g, Math.min(3.5, g.len * 0.5)));
+      at.forEach(([x, y], i) => {
+        const [ox, oy] = at[1 - i];
+        let dx = x - ox,
+          dy = y - oy;
+        const l = Math.hypot(dx, dy) || 1;
+        dx /= l;
+        dy /= l;
+        const pct = i === 0 ? n.split : 100 - n.split;
+        const m = new THREE.Mesh(unit, forkLabelMat(`${pct}%`, pct === 0));
+        m.scale.set(2.6, 1.3, 1);
+        m.position.set(x + dx * 1.7, y + dy * 1.7, 0.45);
+        trackGroup.add(m);
+      });
     }
   }
   const linked = world.stopBuildings();
@@ -306,12 +339,20 @@ function showTrackPlan(p: TrackPlan | null) {
   plan = p;
   clearGroup(previewGroup);
   for (const v of bviews) v.previewRing.visible = false;
+  for (const g of segGroups.values()) g.visible = true;
   if (!p || !p.p) {
     snapB.visible = false;
     return;
   }
   const ok = p.ok;
-  trackMeshes(samplePts(p.p), previewGroup, 0.35, ok ? { bed: "#14532d", rail: "#86efac" } : { bed: "#7f1d1d", rail: "#fca5a5" }, 0.75);
+  const colors = ok ? { bed: "#14532d", rail: "#86efac" } : { bed: "#7f1d1d", rail: "#fca5a5" };
+  trackMeshes(samplePts(p.p), previewGroup, 0.35, colors, 0.75);
+  if (p.adjust) {
+    // the piece before is re-curved to flow into this one: show it the new way
+    const g = segGroups.get(p.adjust.seg.id);
+    if (g) g.visible = false;
+    trackMeshes(samplePts(p.adjust.p), previewGroup, 0.35, colors, 0.75);
+  }
   showSnap(snapA, p.start);
   showSnap(snapB, p.end);
   if (ok) for (const v of bviews) v.previewRing.visible = p.stops.includes(v.b);
@@ -337,7 +378,7 @@ type Tool = "track" | "train" | "delete";
 let tool: Tool = "track";
 const HINTS: Record<Tool, string> = {
   track:
-    "Drag to lay track. Start or end near existing track to join it (it snaps); starting partway along a track makes a split, ending on one makes a merge. Track is one-way: arrows show the direction. Track near a mine or the warehouse makes a stop.",
+    "Drag to lay track. Start or end near existing track to join it (it snaps); starting partway along a track makes a fork, ending on one makes a merge. Keep extending a line and its last piece bends to flow into the next. Track is one-way: arrows show the direction. Tap a fork to change how trains split there. Track near a mine or the warehouse makes a stop.",
   train: "Tap a track to place a train there (it needs room behind it).",
   delete: "Tap a train or a piece of track to remove it.",
 };
@@ -374,7 +415,7 @@ function toWorld(clientX: number, clientY: number) {
 const snapR = () => Math.max(1.2, 16 * unitsPerPx());
 
 const pointers = new Map<number, { x: number; y: number }>();
-let drag: { x: number; y: number } | null = null;
+let drag: { x: number; y: number; sx: number; sy: number } | null = null;
 let pinchDist = 0;
 let pinchMid: { x: number; y: number } | null = null;
 
@@ -383,6 +424,8 @@ function hover(cx: number, cy: number) {
   if (tool === "track") {
     const s = world.snapAt(p.x, p.y, snapR());
     showSnap(snapA, s);
+    if (s.kind === "node" && s.node.outs.length === 2) setStatus(`Fork ${s.node.split}% / ${100 - s.node.split}% — tap to change`, "");
+    else if (statusEl.textContent?.startsWith("Fork ")) setStatus("");
   } else if (tool === "train") {
     trainPlan = world.planTrain(p.x, p.y, snapR());
     setStatus(trainPlan.ok ? "Tap to place a train" : trainPlan.reason, trainPlan.ok ? "" : "bad");
@@ -415,7 +458,7 @@ canvas.addEventListener("pointerdown", (e) => {
   if (e.button === 1 || e.button === 2) return;
   const p = toWorld(e.clientX, e.clientY);
   if (tool === "track") {
-    drag = { x: p.x, y: p.y };
+    drag = { x: p.x, y: p.y, sx: e.clientX, sy: e.clientY };
     showSnap(snapA, world.snapAt(p.x, p.y, snapR()));
   } else hover(e.clientX, e.clientY);
 });
@@ -471,7 +514,13 @@ function endPointer(e: PointerEvent, cancelled: boolean) {
   if (cancelled || e.button === 1 || e.button === 2) return;
   const p = toWorld(e.clientX, e.clientY);
   if (tool === "track") {
-    if (drag && plan?.ok) {
+    const tap = drag && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 8;
+    const fork = tap ? world.snapAt(drag!.x, drag!.y, snapR()) : null;
+    if (fork && fork.kind === "node" && fork.node.outs.length === 2) {
+      world.cycleFork(fork.node);
+      markChange();
+      setStatus(`Fork ${fork.node.split}% / ${100 - fork.node.split}%`, "good");
+    } else if (drag && plan?.ok) {
       world.commitTrack(plan);
       markChange();
       setStatus(plan.stops.length ? `Stop created at ${plan.stops.map((b) => b.name).join(" and ")}` : "", "good");

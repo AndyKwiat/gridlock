@@ -67,6 +67,39 @@ function noOverlap(w: World) {
     for (let j = i + 1; j < cars.length; j++) for (const a of cars[i]) for (const b of cars[j]) expect(carsOverlap(a, b)).toBe(false);
 }
 
+/** Add a two-piece bypass across a loop: leave it, pass through the interior, rejoin later on. */
+function addBypass(w: World): boolean {
+  const segs = [...w.segs.values()];
+  for (let i = 0; i < segs.length; i++)
+    for (let k = 3; k <= 6; k++)
+      for (const [ox, oy] of [
+        [0, 0],
+        [0, 8],
+        [0, -8],
+        [8, 0],
+        [-8, 0],
+        [6, 6],
+        [-6, -6],
+        [6, -6],
+        [-6, 6],
+      ]) {
+        const a = w.at(segs[i], segs[i].len / 2),
+          b = w.at(segs[(i + k) % segs.length], segs[(i + k) % segs.length].len / 2);
+        const m: [number, number] = [W / 2 + ox, H / 2 + oy];
+        const trial = World.fromJSON(JSON.parse(JSON.stringify(w.toJSON())));
+        const p1 = trial.planTrack(a[0], a[1], m[0], m[1], R);
+        if (!p1.ok) continue;
+        trial.commitTrack(p1);
+        if (!trial.planTrack(m[0], m[1], b[0], b[1], R).ok) continue;
+        w.commitTrack(w.planTrack(a[0], a[1], m[0], m[1], R));
+        const p2 = w.planTrack(m[0], m[1], b[0], b[1], R);
+        if (!p2.ok) return false;
+        w.commitTrack(p2);
+        return true;
+      }
+  return false;
+}
+
 test("free track, then extending from its end makes a smooth joined track", () => {
   const w = new World(1, 0);
   lay(w, [
@@ -148,19 +181,7 @@ test("splits and merges: no collisions, cargo flows from a mine to the warehouse
   // put a mine next to the loop's right side, and add a bypass that splits and merges
   w.mines.push({ id: 99, kind: "mine", x: W / 2 + 36, y: H / 2, half: 1.8, cargo: 0, name: "Mine X" });
   w.buildings.push(w.mines[w.mines.length - 1]);
-  // a bypass: leave the loop partway along one piece and rejoin it a few pieces later
-  const segs = [...w.segs.values()];
-  let built = false;
-  for (let i = 0; i < segs.length && !built; i++)
-    for (let k = 2; k <= 4 && !built; k++) {
-      const a = w.at(segs[i], segs[i].len / 2),
-        b = w.at(segs[(i + k) % segs.length], segs[(i + k) % segs.length].len / 2);
-      const plan = w.planTrack(a[0], a[1], b[0], b[1], R);
-      if (plan.ok) {
-        w.commitTrack(plan);
-        built = true;
-      }
-    }
+  const built = addBypass(w);
   expect(built).toBe(true);
   const nodes = [...w.nodes.values()];
   expect(nodes.some((n) => n.outs.length === 2) && nodes.some((n) => n.ins.length === 2)).toBe(true);
@@ -240,7 +261,6 @@ test("random networks: trains never overlap", () => {
     const w = new World(seed);
     let r = seed * 7919;
     const rnd = () => ((r = (r * 16807) % 2147483647) / 2147483647);
-    w.rand = rnd;
     // random drags; about half start from an existing node so the network connects up
     for (let k = 0; k < 400 && w.segs.size < 40; k++) {
       const nodes = [...w.nodes.values()];
@@ -286,4 +306,107 @@ test("a building passed by two joined pieces of track gets one stop", () => {
   ]);
   const stops = [...w.segs.values()].flatMap((s) => s.stops);
   expect(stops.length).toBe(1);
+});
+
+function forkWorld() {
+  // a straight line with a branch off it; trains are fed in from the start one at a time
+  const w = new World(1, 0);
+  lay(w, [
+    [5, 20],
+    [60, 20],
+  ]);
+  const br = w.planTrack(30, 20, 50, 30, R);
+  expect(br.ok).toBe(true);
+  w.commitTrack(br);
+  const fork = [...w.nodes.values()].find((n) => n.outs.length === 2)!;
+  return { w, fork };
+}
+/** Ask the fork for n decisions the way trains do (each new train plans through it). */
+function decisions(w: World, n: number) {
+  const fork = [...w.nodes.values()].find((x) => x.outs.length === 2)!;
+  const out: number[] = [];
+  for (let i = 0; i < n; i++) out.push((w as unknown as { forkChoice: (n: unknown) => number }).forkChoice(fork));
+  return out;
+}
+
+test("forks deal trains out by ratio, no randomness", () => {
+  const { w, fork } = forkWorld();
+  expect(fork.split).toBe(50);
+  expect(decisions(w, 6)).toEqual([0, 1, 0, 1, 0, 1]);
+  w.cycleFork(fork); // 60
+  w.cycleFork(fork); // 70
+  expect(fork.split).toBe(70);
+  const d = decisions(w, 10);
+  expect(d.filter((x) => x === 0).length).toBe(7);
+  for (let i = 0; i < 4; i++) w.cycleFork(fork); // 80 90 100 -> 40
+  expect(fork.split).toBe(40);
+  for (let i = 0; i < 4; i++) w.cycleFork(fork); // 30 20 10 0
+  expect(fork.split).toBe(0);
+  expect(decisions(w, 5)).toEqual([1, 1, 1, 1, 1]);
+  w.cycleFork(fork);
+  expect(fork.split).toBe(50);
+  // survives save/load
+  w.cycleFork(fork);
+  const w2 = World.fromJSON(JSON.parse(JSON.stringify(w.toJSON())));
+  expect([...w2.nodes.values()].find((n) => n.outs.length === 2)!.split).toBe(60);
+});
+
+test("trains at a 50/50 fork alternate", () => {
+  const { w } = forkWorld();
+  // a loop is easier: build a loop with a fork whose branches rejoin
+  const v = new World(1, 0);
+  const pts: [number, number][] = [];
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    pts.push([W / 2 + 30 * Math.cos(a), H / 2 + 22 * Math.sin(a)]);
+  }
+  lay(v, pts, true);
+  expect(addBypass(v)).toBe(true);
+  const fork = [...v.nodes.values()].find((n) => n.outs.length === 2)!;
+  const seg0 = v.segs.get(fork.ins[0])!;
+  const [x, y] = v.at(seg0, seg0.len * 0.9);
+  const p = v.planTrain(x, y, 2);
+  expect(p.ok).toBe(true);
+  v.placeTrain(p);
+  const taken: number[] = [];
+  let lastFront = -1;
+  for (let i = 0; i < 12000 && taken.length < 6; i++) {
+    v.step(0.05);
+    const t = v.trains[0];
+    const front = t.path[t.path.length - 1];
+    if (front !== lastFront && fork.outs.includes(front)) taken.push(fork.outs.indexOf(front));
+    lastFront = front;
+  }
+  expect(taken).toEqual([0, 1, 0, 1, 0, 1]);
+  void w;
+});
+
+test("extending the piece just laid re-curves it to flow into the new one", () => {
+  const w = new World(1, 0);
+  lay(w, [
+    [10, 20],
+    [25, 20],
+  ]);
+  const first = [...w.segs.values()][0];
+  const plan = w.planTrack(25, 20, 38, 30, R);
+  expect(plan.ok).toBe(true);
+  expect(plan.adjust?.seg).toBe(first);
+  w.commitTrack(plan);
+  const joint = [...w.nodes.values()].find((n) => n.ins.length === 1 && n.outs.length === 1)!;
+  // the joint now points from the line's start toward the new end, so the first piece bends that way
+  const want = Math.atan2(30 - 20, 38 - 10);
+  expect(Math.abs(Math.atan2(joint.dy, joint.dx) - want)).toBeLessThan(1e-6);
+  // ...but not once it's been extended (the first piece isn't the last laid any more)
+  const plan2 = w.planTrack(38, 30, 50, 30, R);
+  expect(plan2.adjust?.seg).not.toBe(first);
+  // and never when it would bend a piece that's joined to something else at that end
+  const v = new World(1, 0);
+  lay(v, [
+    [10, 50],
+    [30, 50],
+  ]);
+  const br = v.planTrack(20, 50, 30, 58, R); // fork off the middle: the last piece ends at a bare end...
+  v.commitTrack(br);
+  expect(v.planTrack(30, 58, 40, 70, R).adjust).not.toBeNull(); // ...so it may bend
+  expect(v.planTrack(30, 50, 40, 40, R).adjust).toBeNull(); // the other line wasn't the last laid
 });
