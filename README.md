@@ -1,44 +1,30 @@
-# Gridlock
+# Gridlock Rail
 
-A small traffic-light timing game (Bun + Vite + three.js, 2D top-down).
+A small train-network game (Bun + Vite + three.js, 2D top-down). Live at https://gridlock.akwiat.com.
 
-![Gridlock: 450 cars on a 5×5 city grid, with one intersection selected in the light-timing panel](docs/screenshot.png)
+**The game:** mines around the map produce cargo; one warehouse sits in the middle. Lay one-way track, put trains on
+it, and get as much cargo to the warehouse as you can. Trains have no brains: they follow the track and pick a
+random branch at every split, so the layout is everything.
 
-**The game:** a city full of cars shuttles between parking garages, and the only thing you control is the
-traffic lights. Tune each intersection's cycle length and when its green and red phases start, and ban left or
-right turns where they clog things up. The goal is to keep traffic moving: more trips per minute, shorter trips
-and fewer cars stuck in queues, especially in the busy middle of town. Get it wrong and the city locks up.
-
-A 5×5 grid of city blocks; each block is a parking garage with an entrance in the middle of each side. Cars
-drive (450 at start) between random garages, park for 5 ticks, then leave for another. Roads have one lane each way
-(right-hand traffic). Cars stop for cars ahead, obey the lights, yield on left turns, turn right on red after a
-stop, clear left turns on yellow, never block the box, and show turn signals. You control the lights.
-
-- **Cars**: add/remove instantly. Each garage entrance has its own exit queue.
-- **Smart routing** (on by default): cars share a road memory. Every car reports how long each stretch of road,
-  turn and garage exit took it (waiting included); the group keeps a moving average that slowly fades back to
-  free flow, and new trips are planned with it (plus how many cars are already queued at each garage exit).
-  *Show learned delays* paints that memory on the map. `bun scripts/compare.ts 200 mixed` compares it with
-  static routing (with random light timings: ~+30% trips/min at 200 cars, ~+15% at 450; little difference with
-  the uniform default lights, where the static shortest paths are already about as good).
-- **No left turns out of garages**: optional global rule.
-- **Speed**: pause to 10× (1 tick = 1 s at 1×).
-- **Lights**: tap an intersection (shift-click / multi-select for several). *Cycle length* is 10–60 ticks; the
-  two-knob slider sets where in the cycle the N–S lights turn green and red. E–W gets the rest of the cycle;
-  the last tick of each green is yellow. The white line is the current point in the cycle.
-- **Turn bans**: per intersection, “No left turns” / “No right turns”. Cars plan routes around banned turns and
-  reroute at the stop line if a ban appears mid-trip (only if there's truly no other way do they take it).
-- Intersections tint orange where cars queue; garage roofs get lighter as they fill.
-- **Mean car speed**: straight-line distance between the garage entrances a car left and arrived at ÷ trip time,
-  averaged over trips finished in the last 50 ticks (blocks/min). The graph shows it for the last 200 ticks (holding
-  the last value when no trip finished); dashed lines mark when you changed something, so you can see if it helped.
+- **Track** (drag): curves are Bezier pieces. Start or end near existing track to join it; it snaps to track
+  ends, and starting partway along a track makes a split (max 2 ways), ending on one makes a merge (max 2 in).
+  Track is one-way (flowing arrows show the direction). Joins against the direction, crossings without a
+  junction, track on top of/right next to other track, and track through buildings are refused, with the reason
+  shown. Track passing near a mine or the warehouse makes a **stop** (yellow ring while you drag; a green ring and
+  a platform once built).
+- **Train** (tap a track): places a 3-car train with its front at that point. Trains never collide: they keep a
+  gap behind the train ahead and take turns through junctions. A dead end stops a train for good.
+- **Cargo:** mines make 1 cargo per tick, up to 30. A train holds 30 (10 per car). Trains stop at every mine stop
+  and take what they can; they stop at the warehouse only when carrying something. Each stop takes 2 ticks.
+- **Speed:** pause to 10× (1 tick = 1 s at 1×). The panel shows cargo delivered in the last 10 ticks and a
+  300-tick graph of it; dashed lines mark when you changed track or trains.
+- Your map is saved in the browser. Pinch or scroll to zoom; two fingers or right-drag to pan.
 
 ```
 bun install
 bun run dev      # http://127.0.0.1:5173
-bun test         # simulation invariants (no collisions, no deadlock)
+bun test         # track rules + train collision tests (incl. random networks)
 ./deploy.sh      # build + radify deploy gridlock dist
 ```
 
-Code: `src/sim.ts` (cell-based simulation, no rendering), `src/main.ts` (three.js rendering + UI).
-`bun scripts/jam.ts 300` prints the chain of blocked cars after a run, for debugging jams.
+Code: `src/rail.ts` (track graph + simulation, no rendering), `src/main.ts` (three.js rendering + UI).
